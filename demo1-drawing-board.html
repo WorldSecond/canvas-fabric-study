@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Demo 1: 画板（鼠标拖拽画线）</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="demo-container">
+        <a href="index.html" class="back-link">← 返回首页</a>
+        <h1 class="demo-title">Demo 1: 画板（鼠标拖拽画线）</h1>
+        
+        <div class="info">
+            <h3>学习要点：</h3>
+            <ul>
+                <li>getContext('2d') - 获取 2D 绘图上下文</li>
+                <li>beginPath() - 开始新路径</li>
+                <li>moveTo() / lineTo() - 路径绘制</li>
+                <li>stroke() - 描边路径</li>
+                <li>鼠标事件处理（mousedown, mousemove, mouseup）</li>
+                <li>坐标系理解（canvas 坐标 vs 屏幕坐标）</li>
+            </ul>
+        </div>
+
+        <div class="controls">
+            <div class="control-group">
+                <label>画笔颜色：</label>
+                <input type="color" id="colorPicker" value="#000000">
+            </div>
+            <div class="control-group">
+                <label>画笔粗细：</label>
+                <input type="range" id="lineWidth" min="1" max="50" value="5">
+                <span id="lineWidthValue">5</span>px
+            </div>
+            <div class="control-group">
+                <button id="clearBtn">清空画布</button>
+                <button id="saveBtn">保存图片</button>
+            </div>
+        </div>
+
+        <div class="canvas-wrapper">
+            <canvas id="drawingCanvas" width="800" height="600"></canvas>
+        </div>
+    </div>
+
+    <script>
+        /* ============================================
+           第一部分：Canvas 初始化和高清屏处理
+           ============================================ */
+        
+        // 1. 获取 Canvas DOM 元素
+        // Canvas 是一个 HTML5 元素，用于在网页上绘制图形
+        const canvas = document.getElementById('drawingCanvas');
+        
+        // 2. 获取 2D 绘图上下文（Context）
+        // getContext('2d') 返回一个 CanvasRenderingContext2D 对象
+        // 这个对象提供了所有绘制方法，如 fillRect、stroke、arc 等
+        // 注意：Canvas 还支持 'webgl' 或 'webgl2' 用于 3D 图形，这里我们只用 2D
+        const ctx = canvas.getContext('2d');
+        
+        /* ============================================
+           高清屏（Retina 屏）处理
+           ============================================
+           问题：在高分辨率屏幕上（如 Retina 屏），devicePixelRatio > 1
+           如果不处理，Canvas 会显示模糊
+           
+           解决方案：
+           1. 将 Canvas 的实际像素尺寸放大 devicePixelRatio 倍
+           2. 使用 scale() 缩放绘图上下文
+           3. 保持显示尺寸不变
+           ============================================ */
+        
+        // devicePixelRatio：设备像素比
+        // 普通屏幕 = 1，Retina 屏 = 2，某些设备 = 3
+        // 例如：Retina 屏上，1 个 CSS 像素 = 2 个物理像素
+        const dpr = window.devicePixelRatio || 1;
+        
+        // getBoundingClientRect()：获取元素在页面中的位置和尺寸（CSS 像素）
+        const rect = canvas.getBoundingClientRect();
+        
+        // 设置 Canvas 的实际绘制尺寸（物理像素）
+        // 例如：显示尺寸 800px，dpr=2，则实际绘制尺寸 = 1600px
+        // 这样在高清屏上就能显示清晰的图像
+        canvas.width = rect.width * dpr;
+        canvas.height = rect.height * dpr;
+        
+        // 缩放绘图上下文，使坐标系统匹配显示尺寸
+        // 例如：绘制到 (100, 100)，实际在 1600px 的画布上绘制到 (200, 200)
+        // 但通过 scale(2, 2)，我们仍然可以用 (100, 100) 的坐标
+        ctx.scale(dpr, dpr);
+        
+        // 设置 Canvas 的显示尺寸（CSS 像素）
+        // 这样 Canvas 在页面上显示的大小保持不变
+        canvas.style.width = rect.width + 'px';
+        canvas.style.height = rect.height + 'px';
+
+        /* ============================================
+           第二部分：绘制状态管理
+           ============================================ */
+        
+        // isDrawing：标记是否正在绘制
+        // 当鼠标按下时设为 true，鼠标抬起时设为 false
+        let isDrawing = false;
+        
+        // lastX, lastY：记录上一个绘制点的坐标
+        // 用于连接连续的绘制点，形成平滑的线条
+        let lastX = 0;
+        let lastY = 0;
+
+        /* ============================================
+           第三部分：获取页面控件元素
+           ============================================ */
+        const colorPicker = document.getElementById('colorPicker');
+        const lineWidthSlider = document.getElementById('lineWidth');
+        const lineWidthValue = document.getElementById('lineWidthValue');
+        const clearBtn = document.getElementById('clearBtn');
+        const saveBtn = document.getElementById('saveBtn');
+
+        /* ============================================
+           第四部分：初始化 Canvas 绘图样式
+           ============================================ */
+        
+        // strokeStyle：设置描边颜色（线条颜色）
+        // 可以是颜色字符串（如 '#000000'、'rgb(0,0,0)'）或渐变对象
+        ctx.strokeStyle = colorPicker.value;
+        
+        // lineWidth：设置线条宽度（单位：像素）
+        ctx.lineWidth = lineWidthSlider.value;
+        
+        // lineCap：设置线条端点样式
+        // 'round'：圆形端点（使线条看起来更平滑）
+        // 'butt'：平直端点（默认）
+        // 'square'：方形端点
+        ctx.lineCap = 'round';
+        
+        // lineJoin：设置线条连接处样式
+        // 'round'：圆角连接
+        // 'miter'：尖角连接（默认）
+        // 'bevel'：斜角连接
+        ctx.lineJoin = 'round';
+
+        /* ============================================
+           第五部分：坐标转换函数
+           ============================================
+           问题：鼠标事件的坐标是相对于浏览器窗口的（clientX, clientY）
+           但我们需要 Canvas 内部的坐标
+           
+           解决：计算鼠标位置相对于 Canvas 的位置
+           还要考虑 devicePixelRatio 的影响
+           ============================================ */
+        function getCanvasCoordinates(e) {
+            // 获取 Canvas 在页面中的位置
+            const rect = canvas.getBoundingClientRect();
+            
+            // 计算鼠标相对于 Canvas 的位置
+            // e.clientX - rect.left：鼠标相对于 Canvas 左边缘的距离（CSS 像素）
+            // canvas.width / rect.width / dpr：将 CSS 像素转换为 Canvas 内部坐标
+            // 因为我们已经用 scale(dpr, dpr) 缩放过，所以需要除以 dpr
+            return {
+                x: (e.clientX - rect.left) * (canvas.width / rect.width / dpr),
+                y: (e.clientY - rect.top) * (canvas.height / rect.height / dpr)
+            };
+        }
+
+        /* ============================================
+           第六部分：绘制函数
+           ============================================ */
+        
+        // 开始绘制：鼠标按下时调用
+        function startDrawing(e) {
+            // 设置绘制状态为 true
+            isDrawing = true;
+            
+            // 获取当前鼠标在 Canvas 中的坐标
+            const coords = getCanvasCoordinates(e);
+            
+            // 记录起始点
+            // 这样在 draw() 函数中可以从这个点画线到新点
+            lastX = coords.x;
+            lastY = coords.y;
+        }
+
+        // 绘制过程：鼠标移动时调用
+        function draw(e) {
+            // 如果不在绘制状态，直接返回
+            // 这样可以避免鼠标移动时一直绘制
+            if (!isDrawing) return;
+
+            // 获取当前鼠标位置
+            const coords = getCanvasCoordinates(e);
+            
+            /* ============================================
+               路径绘制流程（重要概念）
+               ============================================
+               1. beginPath()：开始一条新路径
+                  - 必须调用，否则之前的路径会继续累积
+                  - 如果不调用，多次绘制会连在一起
+               
+               2. moveTo(x, y)：将"画笔"移动到指定位置（不绘制）
+                  - 相当于抬起画笔移动到新位置
+               
+               3. lineTo(x, y)：从当前位置画线到指定位置
+                  - 相当于放下画笔画线
+                  - 但此时还没有真正绘制到画布上
+               
+               4. stroke()：描边路径（真正绘制）
+                  - 将路径用当前 strokeStyle 和 lineWidth 绘制出来
+                  - 也可以使用 fill() 填充路径
+               ============================================ */
+            
+            // 开始新路径（重要：每次绘制都要调用）
+            ctx.beginPath();
+            
+            // 移动到上一个点（抬起画笔）
+            ctx.moveTo(lastX, lastY);
+            
+            // 画线到当前点（放下画笔）
+            ctx.lineTo(coords.x, coords.y);
+            
+            // 描边路径（真正绘制到画布）
+            ctx.stroke();
+
+            // 更新上一个点的坐标，为下一次绘制做准备
+            lastX = coords.x;
+            lastY = coords.y;
+        }
+
+        // 停止绘制：鼠标抬起时调用
+        function stopDrawing() {
+            // 设置绘制状态为 false
+            isDrawing = false;
+        }
+
+        /* ============================================
+           第七部分：事件监听
+           ============================================
+           鼠标事件：
+           - mousedown：鼠标按下
+           - mousemove：鼠标移动
+           - mouseup：鼠标抬起
+           - mouseout：鼠标移出元素
+           ============================================ */
+        canvas.addEventListener('mousedown', startDrawing);
+        canvas.addEventListener('mousemove', draw);
+        canvas.addEventListener('mouseup', stopDrawing);
+        canvas.addEventListener('mouseout', stopDrawing); // 鼠标移出画布时也要停止绘制
+
+        /* ============================================
+           第八部分：控件交互
+           ============================================ */
+        
+        // 颜色选择器：改变画笔颜色
+        colorPicker.addEventListener('input', (e) => {
+            // 当用户选择颜色时，更新描边颜色
+            ctx.strokeStyle = e.target.value;
+        });
+
+        // 画笔粗细滑块：改变线条宽度
+        lineWidthSlider.addEventListener('input', (e) => {
+            const width = e.target.value;
+            // 更新线条宽度
+            ctx.lineWidth = width;
+            // 更新显示的数值
+            lineWidthValue.textContent = width;
+        });
+
+        // 清空画布按钮
+        clearBtn.addEventListener('click', () => {
+            // clearRect(x, y, width, height)：清除指定矩形区域
+            // 参数：起始 x、起始 y、宽度、高度
+            // 这里清除整个画布（注意要除以 dpr，因为坐标系统已经缩放）
+            ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+        });
+
+        // 保存图片按钮
+        saveBtn.addEventListener('click', () => {
+            // toDataURL(type, quality)：将 Canvas 内容转换为图片数据 URL
+            // type：图片格式，如 'image/png'、'image/jpeg'
+            // quality：质量（仅对 JPEG 有效，0-1）
+            // 返回：base64 编码的图片数据，格式如 "data:image/png;base64,..."
+            const dataURL = canvas.toDataURL('image/png');
+            
+            // 创建下载链接
+            const link = document.createElement('a');
+            link.download = 'drawing.png'; // 下载文件名
+            link.href = dataURL;           // 设置链接地址
+            link.click();                  // 模拟点击，触发下载
+        });
+    </script>
+</body>
+</html>
